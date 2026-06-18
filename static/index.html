@@ -1,0 +1,777 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>UI Section Matcher</title>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600&family=IBM+Plex+Sans:wght@300;400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg:       #0a0c0f;
+    --surface:  #111418;
+    --border:   #1e2530;
+    --border2:  #2a3340;
+    --text:     #c8d4e0;
+    --muted:    #4a5a6a;
+    --accent:   #00d4ff;
+    --accent2:  #00ff88;
+    --warn:     #ff9500;
+    --err:      #ff4455;
+    --phase1:   #7c6af7;
+    --phase2:   #3ea8ff;
+    --phase3:   #00d4ff;
+    --phase4:   #00c87a;
+    --phase5:   #ff9500;
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'IBM Plex Sans', sans-serif;
+    font-size: 14px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* ── scanline overlay ── */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(
+      0deg, transparent, transparent 2px,
+      rgba(0,0,0,0.03) 2px, rgba(0,0,0,0.03) 4px
+    );
+    pointer-events: none; z-index: 999;
+  }
+
+  /* ── layout ── */
+  .app { display: grid; grid-template-columns: 380px 1fr; min-height: 100vh; }
+
+  /* ── sidebar ── */
+  .sidebar {
+    background: var(--surface);
+    border-right: 1px solid var(--border);
+    padding: 32px 24px;
+    display: flex; flex-direction: column; gap: 28px;
+  }
+
+  .logo {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; font-weight: 500;
+    letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--accent);
+    display: flex; align-items: center; gap: 10px;
+  }
+  .logo-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.3} }
+
+  .section-title {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px; font-weight: 500;
+    letter-spacing: 0.25em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+  }
+
+  /* ── drop zone ── */
+  .drop-zone {
+    border: 1px dashed var(--border2);
+    border-radius: 6px;
+    padding: 24px 16px;
+    text-align: center;
+    cursor: pointer;
+    transition: border-color 0.2s, background 0.2s;
+    position: relative;
+    overflow: hidden;
+  }
+  .drop-zone:hover, .drop-zone.drag-over {
+    border-color: var(--accent);
+    background: rgba(0,212,255,0.04);
+  }
+  .drop-zone input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+  .drop-icon { font-size: 28px; margin-bottom: 8px; opacity: 0.5; }
+  .drop-text { font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--muted); }
+  .drop-preview {
+    width: 100%; border-radius: 4px; margin-top: 12px;
+    max-height: 160px; object-fit: cover;
+    border: 1px solid var(--border2);
+    display: none;
+  }
+
+  /* ── url input ── */
+  .url-row { display: flex; flex-direction: column; gap: 8px; }
+  .input-wrap {
+    display: flex; align-items: center;
+    border: 1px solid var(--border2); border-radius: 4px;
+    background: var(--bg); overflow: hidden;
+    transition: border-color 0.2s;
+  }
+  .input-wrap:focus-within { border-color: var(--accent); }
+  .input-prefix {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px; color: var(--muted);
+    padding: 0 10px; white-space: nowrap;
+    border-right: 1px solid var(--border);
+  }
+  .url-input {
+    flex: 1; background: transparent;
+    border: none; outline: none;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; color: var(--text);
+    padding: 10px 12px;
+  }
+  .url-input::placeholder { color: var(--muted); }
+
+  /* ── run button ── */
+  .run-btn {
+    width: 100%; padding: 12px;
+    background: var(--accent);
+    border: none; border-radius: 4px;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; font-weight: 600;
+    letter-spacing: 0.12em; text-transform: uppercase;
+    color: var(--bg); cursor: pointer;
+    transition: opacity 0.2s, transform 0.1s;
+  }
+  .run-btn:hover:not(:disabled) { opacity: 0.85; }
+  .run-btn:active:not(:disabled) { transform: scale(0.98); }
+  .run-btn:disabled { opacity: 0.3; cursor: not-allowed; }
+
+  /* ── pipeline phases ── */
+  .phases { display: flex; flex-direction: column; gap: 0; }
+  .phase {
+    display: flex; align-items: flex-start; gap: 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+    opacity: 0.35;
+    transition: opacity 0.3s;
+  }
+  .phase:last-child { border-bottom: none; }
+  .phase.active { opacity: 1; }
+  .phase.done { opacity: 0.7; }
+  .phase.error { opacity: 1; }
+
+  .phase-indicator {
+    width: 28px; height: 28px; border-radius: 4px;
+    display: flex; align-items: center; justify-content: center;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 10px; font-weight: 600;
+    flex-shrink: 0; margin-top: 1px;
+    border: 1px solid currentColor;
+  }
+  .phase:nth-child(1) .phase-indicator { color: var(--phase1); }
+  .phase:nth-child(2) .phase-indicator { color: var(--phase2); }
+  .phase:nth-child(3) .phase-indicator { color: var(--phase3); }
+  .phase:nth-child(4) .phase-indicator { color: var(--phase4); }
+  .phase:nth-child(5) .phase-indicator { color: var(--phase5); }
+  .phase.active .phase-indicator { background: currentColor; color: var(--bg); animation: phase-pulse 1s infinite; }
+  .phase.done .phase-indicator { background: currentColor; color: var(--bg); animation: none; }
+  @keyframes phase-pulse { 0%,100%{opacity:1} 50%{opacity:0.6} }
+
+  .phase-info { flex: 1; }
+  .phase-name { font-size: 12px; font-weight: 500; color: var(--text); margin-bottom: 2px; }
+  .phase-desc { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--muted); }
+  .phase.error .phase-name { color: var(--err); }
+
+  /* ── stats row ── */
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .stat {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 10px 12px;
+  }
+  .stat-val {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 20px; font-weight: 600; color: var(--accent2);
+    line-height: 1;
+  }
+  .stat-label { font-size: 10px; color: var(--muted); margin-top: 3px; text-transform: uppercase; letter-spacing: 0.1em; }
+
+  /* ── main panel ── */
+  .main { padding: 32px; display: flex; flex-direction: column; gap: 24px; overflow-y: auto; }
+
+  /* ── result card ── */
+  .result-card {
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 6px; overflow: hidden;
+  }
+  .result-header {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .result-title {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; font-weight: 500; letter-spacing: 0.15em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .score-badge {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 13px; font-weight: 600;
+    padding: 3px 10px; border-radius: 3px;
+    background: rgba(0,255,136,0.1); color: var(--accent2);
+    border: 1px solid rgba(0,255,136,0.2);
+  }
+
+  /* ── screenshot comparison ── */
+  .compare-grid {
+    display: grid; grid-template-columns: 1fr 1fr;
+    gap: 1px; background: var(--border);
+  }
+  .compare-pane { background: var(--surface); padding: 20px; }
+  .compare-label {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 10px;
+  }
+  .compare-img {
+    width: 100%; border-radius: 4px; border: 1px solid var(--border2);
+    display: block;
+  }
+  .compare-img.placeholder {
+    height: 200px; background: var(--bg);
+    display: flex; align-items: center; justify-content: center;
+  }
+
+  /* ── metadata ── */
+  .meta-grid {
+    display: grid; grid-template-columns: repeat(3, 1fr);
+    gap: 1px; background: var(--border);
+    border-top: 1px solid var(--border);
+  }
+  .meta-cell { background: var(--surface); padding: 14px 18px; }
+  .meta-key {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 9px; letter-spacing: 0.2em; text-transform: uppercase;
+    color: var(--muted); margin-bottom: 5px;
+  }
+  .meta-val {
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 12px; color: var(--text);
+    word-break: break-all;
+  }
+  .meta-val.highlight { color: var(--accent); }
+
+  /* ── candidates strip ── */
+  .candidates-row {
+    display: flex; gap: 12px; overflow-x: auto;
+    padding-bottom: 8px;
+  }
+  .candidates-row::-webkit-scrollbar { height: 4px; }
+  .candidates-row::-webkit-scrollbar-track { background: var(--bg); }
+  .candidates-row::-webkit-scrollbar-thumb { background: var(--border2); border-radius: 2px; }
+
+  .cand-card {
+    flex-shrink: 0; width: 180px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 5px; overflow: hidden; cursor: pointer;
+    transition: border-color 0.2s;
+  }
+  .cand-card:hover { border-color: var(--border2); }
+  .cand-card.winner { border-color: var(--accent2); }
+  .cand-img { width: 100%; height: 100px; object-fit: cover; display: block; }
+  .cand-img-placeholder { width: 100%; height: 100px; background: var(--bg); }
+  .cand-footer { padding: 7px 9px; }
+  .cand-score {
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    display: flex; justify-content: space-between;
+  }
+  .cand-n { color: var(--muted); }
+  .cand-s { color: var(--accent2); }
+  .cand-card.winner .cand-s { color: var(--accent); font-weight: 600; }
+
+  /* ── log ── */
+  .log {
+    background: var(--bg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 14px 16px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 11px;
+    max-height: 160px; overflow-y: auto; line-height: 1.7;
+  }
+  .log::-webkit-scrollbar { width: 4px; }
+  .log::-webkit-scrollbar-track { background: transparent; }
+  .log::-webkit-scrollbar-thumb { background: var(--border2); }
+  .log-line { display: flex; gap: 10px; }
+  .log-t { color: var(--muted); flex-shrink: 0; }
+  .log-m { color: var(--text); }
+
+  /* ── keyword pills ── */
+  .kw-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .kw-pill {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px;
+    padding: 3px 9px; border-radius: 3px;
+    background: rgba(124,106,247,0.12); color: var(--phase1);
+    border: 1px solid rgba(124,106,247,0.25);
+  }
+
+  /* ── empty state ── */
+  .empty-state {
+    flex: 1; display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    gap: 12px; color: var(--muted);
+    font-family: 'IBM Plex Mono', monospace;
+  }
+  .empty-grid {
+    display: grid; grid-template-columns: repeat(8,1fr);
+    gap: 4px; opacity: 0.06; margin-bottom: 16px;
+  }
+  .empty-cell { height: 40px; border: 1px solid var(--accent); border-radius: 2px; }
+  .empty-title { font-size: 12px; letter-spacing: 0.15em; text-transform: uppercase; }
+  .empty-sub { font-size: 10px; }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ── SIDEBAR ── -->
+  <aside class="sidebar">
+    <div class="logo">
+      <div class="logo-dot"></div>
+      UI Section Matcher
+    </div>
+
+    <!-- upload -->
+    <div>
+      <div class="section-title">Query Screenshot</div>
+      <div class="drop-zone" id="dropZone">
+        <input type="file" id="fileInput" accept="image/*">
+        <div class="drop-icon">⬡</div>
+        <div class="drop-text">Drop screenshot or click</div>
+        <img class="drop-preview" id="dropPreview">
+      </div>
+    </div>
+
+    <!-- url -->
+    <div class="url-row">
+      <div class="section-title">Target URL</div>
+      <div class="input-wrap">
+        <span class="input-prefix">URL</span>
+        <input class="url-input" type="url" id="urlInput" placeholder="https://example.com">
+      </div>
+    </div>
+
+    <!-- run -->
+    <button class="run-btn" id="runBtn" disabled>Run Pipeline</button>
+
+    <!-- phases -->
+    <div>
+      <div class="section-title">Pipeline</div>
+      <div class="phases" id="phases">
+        <div class="phase" id="ph1">
+          <div class="phase-indicator">P1</div>
+          <div class="phase-info">
+            <div class="phase-name">OCR + Analysis</div>
+            <div class="phase-desc">PaddleOCR · keywords · layout</div>
+          </div>
+        </div>
+        <div class="phase" id="ph2">
+          <div class="phase-indicator">P2</div>
+          <div class="phase-info">
+            <div class="phase-name">Website Crawl</div>
+            <div class="phase-desc">Playwright · section extraction</div>
+          </div>
+        </div>
+        <div class="phase" id="ph3">
+          <div class="phase-indicator">P3</div>
+          <div class="phase-info">
+            <div class="phase-name">Text Ranking</div>
+            <div class="phase-desc">TF-IDF · keyword overlap · top 10</div>
+          </div>
+        </div>
+        <div class="phase" id="ph4">
+          <div class="phase-indicator">P4</div>
+          <div class="phase-info">
+            <div class="phase-name">Candidate Screenshots</div>
+            <div class="phase-desc">locator.screenshot() × top-N</div>
+          </div>
+        </div>
+        <div class="phase" id="ph5">
+          <div class="phase-indicator">P5</div>
+          <div class="phase-info">
+            <div class="phase-name">CLIP Matching</div>
+            <div class="phase-desc">OpenCLIP ViT-B/32 · cosine sim</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- stats -->
+    <div>
+      <div class="section-title">Stats</div>
+      <div class="stats">
+        <div class="stat"><div class="stat-val" id="sSections">—</div><div class="stat-label">Sections</div></div>
+        <div class="stat"><div class="stat-val" id="sShots">—</div><div class="stat-label">Screenshots</div></div>
+        <div class="stat"><div class="stat-val" id="sScore">—</div><div class="stat-label">Best Score</div></div>
+        <div class="stat"><div class="stat-val" id="sTime">—</div><div class="stat-label">Seconds</div></div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ── MAIN ── -->
+  <main class="main" id="main">
+
+    <div class="empty-state" id="emptyState">
+      <div class="empty-grid">
+        <div class="empty-cell"></div><div class="empty-cell"></div><div class="empty-cell"></div>
+        <div class="empty-cell"></div><div class="empty-cell"></div><div class="empty-cell"></div>
+        <div class="empty-cell"></div><div class="empty-cell"></div>
+        <div class="empty-cell"></div><div class="empty-cell"></div><div class="empty-cell"></div>
+        <div class="empty-cell"></div><div class="empty-cell"></div><div class="empty-cell"></div>
+        <div class="empty-cell"></div><div class="empty-cell"></div>
+      </div>
+      <div class="empty-title">No match yet</div>
+      <div class="empty-sub">Upload a screenshot and enter a URL</div>
+    </div>
+
+    <!-- results (hidden until done) -->
+    <div id="results" style="display:none; display:flex; flex-direction:column; gap:20px;">
+
+      <!-- best match -->
+      <div class="result-card" id="matchCard">
+        <div class="result-header">
+          <span class="result-title">Best Match</span>
+          <span class="score-badge" id="scoreBadge">—</span>
+        </div>
+        <div class="compare-grid">
+          <div class="compare-pane">
+            <div class="compare-label">Query Screenshot</div>
+            <img class="compare-img" id="queryImg" src="" alt="query">
+          </div>
+          <div class="compare-pane">
+            <div class="compare-label">Matched Section</div>
+            <img class="compare-img" id="matchImg" src="" alt="match"
+                 onerror="this.style.opacity='0.2'; this.alt='screenshot unavailable'">
+          </div>
+        </div>
+        <div class="meta-grid">
+          <div class="meta-cell">
+            <div class="meta-key">Section ID</div>
+            <div class="meta-val highlight" id="mSectionId">—</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-key">Text Score</div>
+            <div class="meta-val" id="mTextScore">—</div>
+          </div>
+          <div class="meta-cell">
+            <div class="meta-key">Visual Score</div>
+            <div class="meta-val" id="mVisScore">—</div>
+          </div>
+          <div class="meta-cell" style="grid-column: 1 / -1">
+            <div class="meta-key">XPath</div>
+            <div class="meta-val highlight" id="mXpath" style="font-size:10px">—</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- clone target: expand to enclosing component -->
+      <div class="result-card" id="expandCard">
+        <div class="result-header">
+          <span class="result-title">Clone Target · Enclosing Component</span>
+          <button class="run-btn" id="expandBtn" style="width:auto; padding:7px 14px;">⬡ Expand</button>
+        </div>
+        <div id="expandHint" style="padding:14px 20px; font-family:'IBM Plex Mono',monospace; font-size:10px; color:var(--muted);">
+          The matcher returns the most <em>specific</em> element. Cloning wants the most <em>complete</em> one — expand to the enclosing component.
+        </div>
+        <div id="expandBody" style="display:none;">
+          <div class="compare-pane" style="border-top:1px solid var(--border);">
+            <div class="compare-label">Enclosing Component (what gets cloned)</div>
+            <img class="compare-img" id="expandImg" src="" alt="expanded component"
+                 onerror="this.style.opacity='0.2'; this.alt='screenshot unavailable'">
+          </div>
+          <div class="meta-grid">
+            <div class="meta-cell">
+              <div class="meta-key">Component</div>
+              <div class="meta-val highlight" id="eTag">—</div>
+            </div>
+            <div class="meta-cell">
+              <div class="meta-key">Levels Up</div>
+              <div class="meta-val" id="eLevels">—</div>
+            </div>
+            <div class="meta-cell">
+              <div class="meta-key">Size</div>
+              <div class="meta-val" id="eSize">—</div>
+            </div>
+            <div class="meta-cell" style="grid-column: 1 / -1">
+              <div class="meta-key">Why</div>
+              <div class="meta-val" id="eReason">—</div>
+            </div>
+            <div class="meta-cell" style="grid-column: 1 / -1">
+              <div class="meta-key">Component XPath</div>
+              <div class="meta-val highlight" id="eXpath" style="font-size:10px">—</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- keywords -->
+      <div class="result-card">
+        <div class="result-header"><span class="result-title">Extracted Keywords</span></div>
+        <div style="padding: 16px 20px;">
+          <div class="kw-row" id="kwRow"></div>
+        </div>
+      </div>
+
+      <!-- candidates -->
+      <div class="result-card">
+        <div class="result-header"><span class="result-title">Candidate Screenshots</span></div>
+        <div style="padding: 16px 20px;">
+          <div class="candidates-row" id="candidatesRow"></div>
+        </div>
+      </div>
+
+      <!-- log -->
+      <div class="result-card">
+        <div class="result-header"><span class="result-title">Pipeline Log</span></div>
+        <div class="log" id="logEl"></div>
+      </div>
+
+    </div>
+
+  </main>
+</div>
+
+<script>
+const API = '';  // same origin
+let currentFile = null;
+let currentJobId = null;
+let pollTimer = null;
+
+// ── file handling ──────────────────────────────────────────────────────────
+const dropZone  = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+const preview   = document.getElementById('dropPreview');
+
+fileInput.addEventListener('change', e => {
+  if (e.target.files[0]) setFile(e.target.files[0]);
+});
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('drag-over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('drag-over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('drag-over');
+  if (e.dataTransfer.files[0]) setFile(e.dataTransfer.files[0]);
+});
+
+function setFile(f) {
+  currentFile = f;
+  const url = URL.createObjectURL(f);
+  preview.src = url; preview.style.display = 'block';
+  checkReady();
+}
+
+document.getElementById('urlInput').addEventListener('input', checkReady);
+
+function checkReady() {
+  const hasFile = !!currentFile;
+  const hasUrl  = document.getElementById('urlInput').value.trim().startsWith('http');
+  document.getElementById('runBtn').disabled = !(hasFile && hasUrl);
+}
+
+// ── run ───────────────────────────────────────────────────────────────────
+document.getElementById('runBtn').addEventListener('click', async () => {
+  const url = document.getElementById('urlInput').value.trim();
+  if (!currentFile || !url) return;
+
+  resetUI();
+  document.getElementById('runBtn').disabled = true;
+
+  const fd = new FormData();
+  fd.append('screenshot', currentFile);
+  fd.append('url', url);
+
+  try {
+    const res  = await fetch(`${API}/match`, { method: 'POST', body: fd });
+    const data = await res.json();
+    currentJobId = data.job_id;
+    startPolling(currentJobId);
+  } catch(e) {
+    showError('Failed to start job: ' + e.message);
+  }
+});
+
+// ── polling ───────────────────────────────────────────────────────────────
+function startPolling(jobId) {
+  if (pollTimer) clearInterval(pollTimer);
+  pollTimer = setInterval(() => pollStatus(jobId), 1500);
+}
+
+const PHASE_MSGS = [
+  { ph: 'ph1', kw: ['Phase 1', 'OCR', 'ocr', 'keyword'] },
+  { ph: 'ph2', kw: ['Phase 2', 'Crawl', 'crawl', 'crawling'] },
+  { ph: 'ph3', kw: ['Phase 3', 'Rank', 'rank', 'scoring'] },
+  { ph: 'ph4', kw: ['Phase 4', 'Screenshot', 'screenshot'] },
+  { ph: 'ph5', kw: ['Phase 5', 'CLIP', 'clip', 'match'] },
+];
+
+let activePhase = null;
+
+async function pollStatus(jobId) {
+  try {
+    const res  = await fetch(`${API}/status/${jobId}`);
+    const data = await res.json();
+
+    // Update log
+    const logEl = document.getElementById('logEl');
+    logEl.innerHTML = (data.progress || []).map(p =>
+      `<div class="log-line"><span class="log-t">${p.t.toFixed(1)}s</span><span class="log-m">${p.msg}</span></div>`
+    ).join('');
+    logEl.scrollTop = logEl.scrollHeight;
+
+    // Infer active phase from latest log message
+    const lastMsg = (data.progress || []).slice(-1)[0]?.msg || '';
+    for (const p of PHASE_MSGS) {
+      if (p.kw.some(k => lastMsg.includes(k))) {
+        setPhase(p.ph);
+        break;
+      }
+    }
+
+    if (data.status === 'done') {
+      clearInterval(pollTimer);
+      markAllDone();
+      await loadResult(jobId);
+    } else if (data.status === 'error') {
+      clearInterval(pollTimer);
+      showError(data.error || 'Unknown error');
+    }
+  } catch(e) { /* network hiccup, retry */ }
+}
+
+async function loadResult(jobId) {
+  const res    = await fetch(`${API}/result/${jobId}`);
+  const data   = await res.json();
+  const match  = data.match || {};
+  const result = data;
+
+  // stats
+  document.getElementById('sSections').textContent = result.total_sections ?? '—';
+  document.getElementById('sShots').textContent    = result.screenshots_taken ?? '—';
+  document.getElementById('sScore').textContent    = match.final_score ? match.final_score.toFixed(2) : '—';
+  document.getElementById('sTime').textContent     = result.elapsed_seconds ?? '—';
+
+  // score badge
+  document.getElementById('scoreBadge').textContent = match.final_score ? match.final_score.toFixed(3) : '—';
+
+  // images
+  document.getElementById('queryImg').src = URL.createObjectURL(currentFile);
+  if (match.screenshot_path) {
+    document.getElementById('matchImg').src = `${API}/screenshot/${jobId}/best`;
+  }
+
+  // meta
+  document.getElementById('mSectionId').textContent = match.section_id ?? '—';
+  document.getElementById('mTextScore').textContent  = match.text_score?.toFixed(4) ?? '—';
+  document.getElementById('mVisScore').textContent   = match.visual_score?.toFixed(4) ?? '—';
+  document.getElementById('mXpath').textContent      = match.xpath ?? '—';
+
+  // keywords
+  const kwRow = document.getElementById('kwRow');
+  kwRow.innerHTML = (result.signature_keywords || []).map(k =>
+    `<span class="kw-pill">${k}</span>`
+  ).join('');
+
+  // candidates
+  const row = document.getElementById('candidatesRow');
+  row.innerHTML = '';
+  for (let i = 1; i <= (result.screenshots_taken || 0); i++) {
+    const isWinner = (match.section_id === i - 1);
+    const card = document.createElement('div');
+    card.className = 'cand-card' + (isWinner ? ' winner' : '');
+    card.innerHTML = `
+      <img class="cand-img" src="${API}/screenshot/${jobId}/candidate/${i}"
+           onerror="this.style.display='none'">
+      <div class="cand-footer">
+        <div class="cand-score">
+          <span class="cand-n">#${i}</span>
+          <span class="cand-s">${isWinner ? '★ best' : ''}</span>
+        </div>
+      </div>`;
+    row.appendChild(card);
+  }
+
+  // show results
+  document.getElementById('emptyState').style.display = 'none';
+  document.getElementById('results').style.display    = 'flex';
+}
+
+// ── expand to enclosing component (clone target) ────────────────────────────
+document.getElementById('expandBtn').addEventListener('click', async () => {
+  if (!currentJobId) return;
+  const btn = document.getElementById('expandBtn');
+  btn.disabled = true; btn.textContent = 'Expanding…';
+  try {
+    const fd = new FormData();
+    fd.append('job_id', currentJobId);
+    const res = await fetch(`${API}/expand`, { method: 'POST', body: fd });
+    if (!res.ok) {
+      let msg = res.statusText;
+      try { msg = (await res.json()).detail || msg; } catch(e) {}
+      throw new Error(msg);
+    }
+    const d = await res.json();
+    document.getElementById('eTag').textContent =
+      '<' + d.tag + (d.element_id ? '#' + d.element_id : '') + '>';
+    document.getElementById('eLevels').textContent = d.levels_up;
+    document.getElementById('eSize').textContent   = d.bbox.width + '×' + d.bbox.height + 'px';
+    document.getElementById('eReason').textContent = d.reason;
+    document.getElementById('eXpath').textContent  = d.xpath;
+    // cache-bust so re-runs don't show a stale image
+    document.getElementById('expandImg').src = `${API}${d.screenshot_url}?t=` + Date.now();
+    document.getElementById('expandHint').style.display = 'none';
+    document.getElementById('expandBody').style.display = 'block';
+  } catch(e) {
+    alert('Expand failed: ' + e.message);
+  } finally {
+    btn.disabled = false; btn.textContent = '⬡ Expand';
+  }
+});
+
+// ── phase UI ──────────────────────────────────────────────────────────────
+function setPhase(phId) {
+  if (activePhase === phId) return;
+  if (activePhase) {
+    document.getElementById(activePhase).classList.remove('active');
+    document.getElementById(activePhase).classList.add('done');
+  }
+  activePhase = phId;
+  const el = document.getElementById(phId);
+  el.classList.remove('done');
+  el.classList.add('active');
+}
+
+function markAllDone() {
+  ['ph1','ph2','ph3','ph4','ph5'].forEach(id => {
+    const el = document.getElementById(id);
+    el.classList.remove('active');
+    el.classList.add('done');
+  });
+}
+
+function showError(msg) {
+  if (activePhase) {
+    const el = document.getElementById(activePhase);
+    el.classList.remove('active');
+    el.classList.add('error');
+    el.querySelector('.phase-name').textContent = 'Error';
+    el.querySelector('.phase-desc').textContent = msg.slice(0, 80);
+  }
+}
+
+function resetUI() {
+  ['ph1','ph2','ph3','ph4','ph5'].forEach(id => {
+    const el = document.getElementById(id);
+    el.classList.remove('active','done','error');
+  });
+  activePhase = null;
+  document.getElementById('logEl').innerHTML = '';
+  document.getElementById('results').style.display = 'none';
+  document.getElementById('emptyState').style.display = 'flex';
+  // reset expand panel
+  document.getElementById('expandBody').style.display = 'none';
+  document.getElementById('expandHint').style.display = 'block';
+  ['sSections','sShots','sScore','sTime'].forEach(id =>
+    document.getElementById(id).textContent = '—'
+  );
+  setPhase('ph1');
+}
+</script>
+</body>
+</html>
